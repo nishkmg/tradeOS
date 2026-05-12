@@ -1,0 +1,138 @@
+[build-system]
+requires = ["poetry-core>=1.8"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+name = "polytradeos"
+version = "0.1.0"
+description = "PolytradeOS — A production-grade trading operating system for Polymarket"
+authors = ["PolytradeOS Team <team@polytradeos.dev>"]
+readme = "README.md"
+license = "MIT"
+repository = "https://github.com/nishkmg/tradeOS"
+keywords = ["polymarket", "trading", "prediction-markets", "risk-management"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Financial and Insurance Industry",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial",
+]
+packages = [
+    { include = "common", from = "src" },
+    { include = "data_ingestion", from = "src" },
+    { include = "monitoring", from = "src" },
+    { include = "assessment", from = "src" },
+    { include = "prediction", from = "src" },
+    { include = "recommendation", from = "src" },
+    { include = "execution", from = "src" },
+    { include = "risk_management", from = "src" },
+]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+httpx = {extras = ["http2"], version = ">=0.27,<1.0"}
+pydantic = ">=2.7,<3.0"
+pydantic-settings = ">=2.2,<3.0"
+tenacity = ">=8.3,<10.0"
+structlog = ">=24.1,<26.0"
+prometheus-client = ">=0.20,<1.0"
+python-json-logger = ">=2.0,<3.0"
+uvloop = {version = ">=0.19", markers = "sys_platform != 'win32'"}
+orjson = ">=3.10,<4.0"
+cachetools = ">=5.3,<6.0"
+numpy = ">=1.26,<3.0"
+pandas = ">=2.2,<3.0"
+pytz = ">=2024.1"
+alembic = ">=1.13,<2.0"
+asyncpg = ">=0.29,<1.0"
+redis = {extras = ["async"], version = ">=5.0,<6.0"}
+psycopg2-binary = ">=2.9,<3.0"
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.2,<10.0"
+pytest-asyncio = ">=0.23,<1.0"
+pytest-cov = ">=5.0,<7.0"
+pytest-xdist = ">=3.6,<4.0"
+respx = ">=0.21,<1.0"
+httpx = ">=0.27,<1.0"
+ruff = ">=0.4,<1.0"
+mypy = ">=1.10,<2.0"
+pre-commit = ">=3.7,<5.0"
+bandit = {extras = ["toml"], version = ">=1.7,<2.0"}
+safety = ">=3.2,<4.0"
+black = ">=24.4,<26.0"
+
+[tool.poetry.group.ml.dependencies]
+scikit-learn = ">=1.5,<2.0"
+xgboost = ">=2.0,<3.0"
+lightgbm = ">=4.3,<5.0"
+
+# ── Ruff ──────────────────────────────────────────────────────────────────────
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "N", "D", "UP", "B", "C4", "SIM", "ARG",
+    "PTH", "RUF", "ASYNC", "S", "C90", "PL",
+]
+ignore = ["D100", "D104", "D107", "S101", "PLR0913", "PLR2004"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+# ── MyPy ──────────────────────────────────────────────────────────────────────
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+warn_unused_ignores = true
+show_error_codes = true
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = "src"
+
+# ── Pytest ────────────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-ra -q --strict-markers --cov=src --cov-report=term-missing --cov-report=xml"
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "integration: marks tests as integration tests",
+]
+
+# ── Coverage ──────────────────────────────────────────────────────────────────
+[tool.coverage.run]
+source = ["src"]
+branch = true
+omit = [
+    "*/__init__.py",
+    "tests/*",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if TYPE_CHECKING:",
+]
+fail_under = 80
+
+# ── Bandit ────────────────────────────────────────────────────────────────────
+[tool.bandit]
+exclude_dirs = ["tests"]
+skips = ["B101"]
