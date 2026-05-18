@@ -87,6 +87,14 @@ class Market(BaseModel):
         return self.status == "active" and self.end_date is not None
 
 
+class MarketList(BaseModel):
+    """Paginated list of markets from the CLOB API."""
+
+    markets: list[Market] = Field(default_factory=list)
+    next_cursor: str | None = Field(default=None)
+    count: int = Field(default=0, ge=0)
+
+
 class Order(BaseModel):
     """A single order on the Polymarket CLOB."""
 
