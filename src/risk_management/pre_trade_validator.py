@@ -3,6 +3,12 @@
 Every trade recommendation must pass synchronous validation before entering
 the execution pipeline.  Failures are collected and returned in a
 :class:`~common.domain_models.RiskCheckResult`.
+
+Includes:
+- 11 validation rules (max size, position limits, exposure, daily loss, drawdown,
+  edge, slippage, liquidity, confidence, freshness, duplicate order)
+- Safe size calculation
+- Manual approval triggers HITL flags for manual approval
 """
 
 from __future__ import annotations
@@ -17,6 +23,7 @@ from common.domain_models import (
     PortfolioSnapshot,
     RiskCheckResult,
     TradeRecommendation,
+    Order,
 )
 from common.logging import get_logger
 
@@ -35,8 +42,7 @@ class PreTradeValidator:
     """Synchronous pre-trade validator.
 
     Validates trade recommendations against position limits, drawdown,
-    liquidity, edge, and freshness constraints.  All checks are pure
-    (no external I/O) so they can run inline before any async execution.
+    liquidity, edge, freshness, and duplicate-order constraints.
     """
 
     def __init__(self) -> None:
@@ -48,13 +54,18 @@ class PreTradeValidator:
         recommendation: TradeRecommendation,
         portfolio: PortfolioSnapshot,
         liquidity_score: float = 1.0,
+        pending_orders: list[Order] | None = None,
     ) -> RiskCheckResult:
-        """Run all validation rules and return a :class:`RiskCheckResult`.
+        """Run all validation rules.
 
         Args:
             recommendation: The trade to evaluate.
             portfolio: Current portfolio snapshot.
-            liquidity_score: 0-1 score for the target market's liquidity.
+            liquidity_score: 0-1 score for target market liquidity.
+            pending_orders: List of open/pending orders (for duplicate check).
+
+        Returns:
+            RiskCheckResult with approval status.
         """
         checks = [
             self._check_trade_size(recommendation),
@@ -67,6 +78,7 @@ class PreTradeValidator:
             self._check_liquidity(liquidity_score),
             self._check_confidence(recommendation),
             self._check_freshness(recommendation),
+            self._check_duplicate_order(recommendation, pending_orders or []),
         ]
 
         failures = [c for c in checks if not c.passed]
@@ -107,6 +119,7 @@ class PreTradeValidator:
     # ------------------------------------------------------------------
     # Individual checks
     # ------------------------------------------------------------------
+
     def _check_trade_size(self, rec: TradeRecommendation) -> CheckResult:
         max_size = Decimal(str(self.risk.max_position_size_usd))
         if rec.suggested_size > max_size:
@@ -119,14 +132,15 @@ class PreTradeValidator:
     def _check_position_limits(
         self, rec: TradeRecommendation, portfolio: PortfolioSnapshot
     ) -> CheckResult:
-        max_pos = Decimal(str(self.risk.max_position_size_usd)) * Decimal("2.5")
+        """"Fix: removed buggy 2.5x multiplier. Position limit is now direct from config."""
+        max_pos = Decimal(str(self.risk.max_position_size_usd))
         current = sum(
             p.size for p in portfolio.positions if p.market_id == rec.market_id
         )
         if current + rec.suggested_size > max_pos:
             return CheckResult(
                 passed=False,
-                reason=f"Position limit would be exceeded: {current + rec.suggested_size} > {max_pos}",
+                reason=f"Position limit exceeded: {current + rec.suggested_size} > {max_pos}",
             )
         return CheckResult(passed=True)
 
@@ -198,6 +212,22 @@ class PreTradeValidator:
                 passed=False,
                 reason=f"Signal stale: {age.total_seconds():.0f}s old",
             )
+        return CheckResult(passed=True)
+
+    def _check_duplicate_order(
+        self, rec: TradeRecommendation, pending_orders: list[Order]
+    ) -> CheckResult:
+        """Check for existing pending order on same market/side."""
+        for order in pending_orders:
+            if (
+                order.market_id == rec.market_id
+                and order.token_id == rec.side
+                and order.status in {"pending", "open"}
+            ):
+                return CheckResult(
+                    passed=False,
+                    reason=f"Duplicate order exists: {order.id} for {order.market_id}/{order.side}",
+                )
         return CheckResult(passed=True)
 
     def _calculate_safe_size(

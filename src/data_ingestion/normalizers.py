@@ -74,6 +74,16 @@ def normalise_gamma_market(raw: dict[str, Any]) -> Market:
                 )
             )
 
+    # Ensure at least one outcome token (Market model requires min_length=1)
+    if not outcomes:
+        outcomes.append(
+            OutcomeToken(
+                token_id=raw.get("conditionId", raw.get("id", "")) + "-outcome",
+                outcome="Unknown",
+                price=Decimal("0.5"),
+            )
+        )
+
     volume = _safe_decimal(raw, "volume24hr")
     if volume == Decimal("0"):
         volume = _safe_decimal(raw, "volume")

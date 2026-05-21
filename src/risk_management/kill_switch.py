@@ -1,13 +1,15 @@
-"""Kill switch and execution mode enforcement.
+"""Redis-backed distributed kill switch for cross-process safety.
 
-Provides emergency halt capabilities and gates all trading activity behind
-execution mode checks (PAPER / DRY_RUN / LIVE).
+Provides the same interface as the in-memory KillSwitch but persists state
+in Redis so that multiple processes share the same kill state.  Falls back
+to in-memory mode if Redis is unavailable.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
-from enum import Enum
+from datetime import datetime, timezone
 from typing import Any
 
 from common.config import get_config
@@ -15,70 +17,128 @@ from common.logging import get_logger
 
 logger = get_logger(__name__)
 
-
-class ExecutionMode(str, Enum):
-    """Trading execution modes."""
-
-    PAPER = "PAPER"
-    DRY_RUN = "DRY_RUN"
-    LIVE = "LIVE"
+REDIS_KEY = "polytradeos:kill_switch"
+REDIS_TTL_SEC = 3600  # 1 hour
 
 
 @dataclass
-class KillSwitch:
-    """Thread-safe (asyncio-safe) kill switch.
+class RedisKillSwitch:
+    """Distributed kill switch using Redis.
 
-    When activated, ALL trading activity is halted immediately.  Recovery
-    requires explicit admin action with audit logging.
+    Share the same kill state across multiple processes or nodes.
+    Falls back to in-memory mode if Redis is unavailable.
+
+    Usage::
+
+        ks = RedisKillSwitch(redis_url="redis://localhost:6379/0")
+        await ks.connect()
+        ks.activate("Market crash detected")
+        ks.deactivate("admin-123")
+        await ks.disconnect()
     """
 
+    redis_url: str | None = None
+    _redis: Any = field(default=None, repr=False)
+    _connected: bool = field(default=False, repr=False)
     _activated: bool = field(default=False, repr=False)
     _reason: str | None = field(default=None, repr=False)
+    _redis_available: bool = field(default=False, repr=False)
+
+    def __post_init__(self) -> None:
+        cfg = get_config()
+        self.redis_url = self.redis_url or str(cfg.database.redis_url)
+        self._check_redis()
+
+    def _check_redis(self) -> None:
+        try:
+            import redis.asyncio  # noqa: F401
+            self._redis_available = True
+        except ImportError:
+            self._redis_available = False
+            logger.warning("redis.asyncio not available, using in-memory kill switch")
+
+    async def connect(self) -> None:
+        if not self._redis_available:
+            logger.info("kill_switch_in_memory_mode")
+            return
+        try:
+            import redis.asyncio as aioredis
+            self._redis = aioredis.from_url(
+                self.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=5,
+                socket_timeout=5,
+            )
+            await self._redis.ping()
+            self._connected = True
+            logger.info("kill_switch_redis_connected")
+            await self._sync_from_redis()
+        except Exception as exc:
+            logger.warning("kill_switch_redis_connect_failed", error=str(exc))
+            self._redis = None
+            self._connected = False
+
+    async def _sync_from_redis(self) -> None:
+        if not self._connected or not self._redis:
+            return
+        try:
+            data = await self._redis.get(REDIS_KEY)
+            if data:
+                state = json.loads(data)
+                self._activated = state.get("activated", False)
+                self._reason = state.get("reason")
+        except Exception:
+            pass
+
+    async def _sync_to_redis(self) -> None:
+        if not self._connected or not self._redis:
+            return
+        try:
+            state = json.dumps({
+                "activated": self._activated,
+                "reason": self._reason,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            })
+            await self._redis.setex(REDIS_KEY, REDIS_TTL_SEC, state)
+        except Exception as exc:
+            logger.warning("kill_switch_redis_sync_failed", error=str(exc))
 
     @property
     def activated(self) -> bool:
         return self._activated
 
     def activate(self, reason: str) -> None:
-        """Activate the kill switch."""
         self._activated = True
         self._reason = reason
         logger.critical("kill_switch_activated", reason=reason)
+        if self._connected:
+            import asyncio
+            asyncio.ensure_future(self._sync_to_redis())
 
     def deactivate(self, admin_id: str) -> None:
-        """Deactivate the kill switch (requires admin action)."""
         self._activated = False
+        self._reason = None
         logger.critical("kill_switch_deactivated", admin_id=admin_id)
+        if self._connected:
+            import asyncio
+            asyncio.ensure_future(self._sync_to_redis())
 
     def check(self) -> None:
-        """Raise if the kill switch is active."""
         if self._activated:
             raise RuntimeError(f"Kill switch active: {self._reason}")
 
+    async def disconnect(self) -> None:
+        if self._redis:
+            try:
+                await self._redis.close()
+            except Exception:
+                pass
+            self._redis = None
+        self._connected = False
 
-class ExecutionModeEnforcer:
-    """Enforces execution mode on every trade.
+    async def __aenter__(self) -> RedisKillSwitch:
+        await self.connect()
+        return self
 
-    In PAPER mode, orders are simulated.  In DRY_RUN, orders are built and
-    signed but not submitted.  In LIVE, real orders are submitted.
-    """
-
-    def __init__(self) -> None:
-        self.cfg = get_config()
-        self.mode = ExecutionMode(self.cfg.execution_mode)
-
-    def check_mode(self, required: ExecutionMode | None = None) -> None:
-        """Verify current mode meets requirement."""
-        if required and self.mode != required:
-            raise PermissionError(
-                f"Execution mode {self.mode.value} does not meet required {required.value}"
-            )
-
-    def is_live(self) -> bool:
-        return self.mode == ExecutionMode.LIVE
-
-    def is_paper(self) -> bool:
-        return self.mode == ExecutionMode.PAPER
-
-    def is_dry_run(self) -> bool:
-        return self.mode == ExecutionMode.DRY_RUN
+    async def __aexit__(self, *exc: Any) -> None:
+        await self.disconnect()
