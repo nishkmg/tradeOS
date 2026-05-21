@@ -114,8 +114,9 @@ class WebSocketClient:
                     self._heartbeat_monitor()
                 )
 
-                # Start listen loop
-                await self._listen()
+                # Start listen loop as background task
+                self._listen_task = asyncio.create_task(self._listen())
+                return  # Return immediately, listen runs in background
 
             except asyncio.CancelledError:
                 logger.info("ws_cancelled", url=self.url)
@@ -274,18 +275,21 @@ class _MockWebSocket:
     def __init__(self) -> None:
         self._connected = False
         self._sent_messages: list[str] = []
+        self._close_requested = False
 
     async def connect(self) -> None:
         self._connected = True
+        self._close_requested = False
 
     async def recv(self) -> str:
-        """Block until a message is available (poll with sleep)."""
-        while self._connected:
-            await asyncio.sleep(0.1)
+        """Block until a message is available or connection closes."""
+        while self._connected and not self._close_requested:
+            await asyncio.sleep(0.05)
         raise ConnectionError("WebSocket disconnected")
 
     async def send(self, data: str) -> None:
         self._sent_messages.append(data)
 
     async def close(self) -> None:
+        self._close_requested = True
         self._connected = False

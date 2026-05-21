@@ -75,7 +75,7 @@ class TestPreTradeValidator:
 
     @pytest.mark.asyncio
     async def test_reject_oversized_trade(
-        self, validator, empty_portfolio,
+        self, validator, base_rec, empty_portfolio,
     ) -> None:
         rec = base_rec.model_copy(update={"suggested_size": Decimal("50000")})
         result = await validator.validate(rec, empty_portfolio)
@@ -223,8 +223,8 @@ class TestPositionRiskEngine:
                     token_id="tok-1",
                     side="LONG",
                     size=Decimal("8500"),
-                    avg_entry_price=Decimal("0.50"),
-                    current_price=Decimal("0.50"),
+                    avg_entry_price=Decimal("1.0"),
+                    current_price=Decimal("1.0"),
                     status="open",
                     opened_at=datetime.now(timezone.utc),
                 )

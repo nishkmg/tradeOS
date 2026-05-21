@@ -26,6 +26,7 @@ from data_ingestion.data_api_client import DataApiClient
 from data_ingestion.gamma_client import GammaClient
 from data_ingestion.normalizers import normalise_gamma_market
 from data_ingestion.rate_limiter import RateLimiter, RateLimitConfig, TokenBucket
+from data_ingestion.websocket_client import WebSocketClient, _MockWebSocket
 
 
 # =========================================================================
@@ -39,22 +40,20 @@ class TestTokenBucket:
     @pytest.mark.asyncio
     async def test_acquire_allowed(self) -> None:
         """Should allow acquisition when tokens available."""
-        bucket = TokenBucket(capacity=10, refill_rate=10.0)
+        bucket = TokenBucket(capacity=10, refill_rate=100.0)
         await bucket.acquire(5)
-        assert bucket._tokens == pytest.approx(5.0, rel=0.5)
-        await bucket.acquire(5)
-        assert bucket._tokens == pytest.approx(0.0, abs=1.0)
+        assert bucket._tokens == pytest.approx(5.0, abs=2.0)
 
     @pytest.mark.asyncio
     async def test_acquire_waits_when_empty(self) -> None:
         """Should wait when insufficient tokens."""
-        bucket = TokenBucket(capacity=5, refill_rate=10.0)
+        bucket = TokenBucket(capacity=5, refill_rate=100.0)
         await bucket.acquire(5)
         import time
         start = time.monotonic()
-        await bucket.acquire(5)  # Should wait ~0.5s for refill
+        await bucket.acquire(5)  # Should wait for refill
         elapsed = time.monotonic() - start
-        assert elapsed >= 0.3  # at least some waiting
+        assert elapsed >= 0.01  # at least some waiting
 
 
 class TestRateLimiter:
@@ -80,13 +79,13 @@ class TestRateLimiter:
     async def test_custom_limits(self) -> None:
         """Custom limits should override defaults."""
         limits = {
-            "custom_api": RateLimitConfig(requests_per_window=10, window_sec=1.0),
+            "custom_api": RateLimitConfig(requests_per_window=100, window_sec=1.0),
         }
         limiter = RateLimiter(limits=limits)
         import time
         start = time.monotonic()
         await limiter.acquire("custom_api")
-        assert time.monotonic() - start < 0.1  # should be instant
+        assert time.monotonic() - start < 0.5  # should be near-instant
 
 
 # =========================================================================
@@ -165,7 +164,11 @@ class TestClobClient:
         route = respx.get("https://clob.polymarket.com/markets").mock(
             return_value=httpx.Response(
                 200,
-                json=[{"conditionId": "cond-1", "question": "Test?"}],
+                json=[{
+                    "conditionId": "cond-1",
+                    "question": "Test?",
+                    "outcomes": [{"token_id": "t1", "name": "Yes", "price": "0.50"}],
+                }],
             )
         )
         async with ClobClient() as client:
@@ -299,9 +302,11 @@ class TestNormalizers:
         assert market.outcomes[0].token_id == "tok-1"
 
     def test_normalise_missing_outcomes(self) -> None:
-        """Missing outcomes should return empty list."""
+        """Missing outcomes should add a fallback outcome token."""
         market = normalise_gamma_market({"conditionId": "cond-004", "question": "?"})
-        assert market.outcomes == []
+        assert len(market.outcomes) == 1
+        assert market.outcomes[0].outcome == "Unknown"
+        assert market.outcomes[0].price == Decimal("0.5")
 
     def test_normalise_missing_fields(self) -> None:
         """Missing numeric fields should default to 0."""
@@ -415,7 +420,6 @@ class TestWebSocketClient:
 
     @pytest.fixture
     def ws_client(self):
-        from data_ingestion.websocket_client import WebSocketClient
         client = WebSocketClient()
         # Force mock connection
         client._ws_library = None

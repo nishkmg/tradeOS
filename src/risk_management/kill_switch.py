@@ -142,3 +142,31 @@ class RedisKillSwitch:
 
     async def __aexit__(self, *exc: Any) -> None:
         await self.disconnect()
+
+
+class ExecutionMode:
+    """Execution mode constants for the trading system."""
+
+    PAPER = "paper"
+    LIVE = "live"
+    DRY_RUN = "dry_run"
+
+
+class ExecutionModeEnforcer:
+    """Enforces execution mode gating to prevent accidental live trading."""
+
+    def __init__(self, mode: str | None = None) -> None:
+        self._mode = mode or ExecutionMode.PAPER
+
+    def is_paper(self) -> bool:
+        return self._mode == ExecutionMode.PAPER
+
+    def is_live(self) -> bool:
+        return self._mode == ExecutionMode.LIVE
+
+    def check_mode(self, required: str) -> None:
+        """Raise PermissionError if current mode does not match required."""
+        if self._mode != required:
+            raise PermissionError(
+                f"Mode mismatch: current={self._mode}, required={required}"
+            )
