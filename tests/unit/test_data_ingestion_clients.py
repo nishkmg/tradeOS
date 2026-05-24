@@ -165,9 +165,10 @@ class TestClobClient:
             return_value=httpx.Response(
                 200,
                 json=[{
+                    "id": "cond-1",
                     "conditionId": "cond-1",
                     "question": "Test?",
-                    "outcomes": [{"token_id": "t1", "name": "Yes", "price": "0.50"}],
+                    "outcomes": [{"token_id": "t1", "outcome": "Yes", "price": "0.50"}],
                 }],
             )
         )
@@ -421,7 +422,6 @@ class TestWebSocketClient:
     @pytest.fixture
     def ws_client(self):
         client = WebSocketClient()
-        # Force mock connection
         client._ws_library = None
         return client
 
@@ -477,6 +477,12 @@ class TestWebSocketClient:
         """Should attempt reconnect on failure."""
         ws_client.max_reconnect_attempts = 2
         ws_client.reconnect_base_sec = 0.01
+
+        # Make _do_connect always fail to trigger reconnect loop
+        async def _failing_connect():
+            raise ConnectionError("Mock connection failure")
+        ws_client._do_connect = _failing_connect
+
         with pytest.raises(RuntimeError):
             await ws_client.connect()
 

@@ -53,6 +53,10 @@ class TokenBucket:
     _last_refill: float = field(default_factory=time.monotonic, repr=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
+    def __post_init__(self) -> None:
+        # Start bucket full
+        object.__setattr__(self, '_tokens', float(self.capacity))
+
     async def acquire(self, tokens: int = 1) -> None:
         """Block until ``tokens`` are available."""
         async with self._lock:

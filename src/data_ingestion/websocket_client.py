@@ -263,6 +263,7 @@ class WebSocketClient:
         logger.info("ws_disconnected", url=self.url)
 
     async def __aenter__(self) -> WebSocketClient:
+        await self.connect()
         return self
 
     async def __aexit__(self, *exc: Any) -> None:
